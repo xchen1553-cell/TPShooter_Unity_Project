@@ -58,7 +58,7 @@ Weather cycles automatically every 30 s (Winter, Rain, Storm) and can be overrid
 
 ## Build
 
-An earlier Windows 64-bit standalone build is attached to Release [v1.0](https://github.com/xchen1553-cell/TPShooter_Unity_Project/releases/tag/v1.0); the storm version build is still pending final packaging.
+A Windows 64-bit standalone build is attached to Release [v1.0](https://github.com/xchen1553-cell/TPShooter_Unity_Project/releases/tag/v1.0).
 Download `TPShooter_Build.zip`, extract it, and run `TPShooter.exe`.
 
 The source archive `TPShooter_SourceCode.zip` contains `Assets`, `Packages` and `ProjectSettings`; open the folder with Unity 6 (6000.6.3f1) to rebuild.

@@ -74,7 +74,8 @@ public static class BuildScript
     {
         string[] required =
         {
-            "Universal Render Pipeline/Particles/Unlit"
+            "Universal Render Pipeline/Particles/Unlit",
+            "Universal Render Pipeline/Unlit"
         };
 
         UnityEngine.Object[] settings =

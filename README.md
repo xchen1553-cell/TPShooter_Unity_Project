@@ -29,9 +29,9 @@ Four states with 1.5 s smooth transitions, particle VFX and gameplay rules:
 | Clear | warm sun, long view | baseline |
 | Winter | cold blue light, snowfall, white snowy ground | player speed times 0.65 |
 | Rain | grey light, rain streaks, wet dark ground | grip 0.30, the player slides instead of stopping |
-| Fog | dense fog from 4 to 22 m, floating ground mist | enemy vision times 0.45, you can approach unseen |
+| Storm | dark overcast sky, heavy rain, wet dark ground | every 15 s a warning marker appears at a random ground position and lasts 5 s; a strike within 2.4 m kills the player instantly |
 
-Weather cycles automatically every 30 s (Winter, Rain, Fog) and can be overridden at any time with the keys below.
+Weather cycles automatically every 30 s (Winter, Rain, Storm) and can be overridden at any time with the keys below.
 
 ## Controls
 
@@ -41,24 +41,24 @@ Weather cycles automatically every 30 s (Winter, Rain, Fog) and can be overridde
 | Mouse | Look around |
 | Left mouse button | Shoot |
 | Space | Jump |
-| 1 / 2 / 3 / 4 | Switch weather: Clear / Winter / Rain / Fog |
+| 1 / 2 / 3 / 4 | Switch weather: Clear / Winter / Rain / Storm |
 
 ## Project structure
 
 - `Assets/Scenes` — Level1, Level2, GameOverScene, WinScene
 - `Assets/Scripts/Characters` — Player, Enemy, shared Character base
-- `Assets/Scripts/Components` — Bullet, CameraFollow, shooting, muzzle flash, portal, destructible box, damage flash
+- `Assets/Scripts/Components` — Bullet, CameraFollow, shooting, muzzle flash, portal, obstacle crate, damage flash
 - `Assets/Scripts/Managers` — GameManager, UIManager, LevelManager, BulletPool, ResultScreen
-- `Assets/Scripts/Environment` — ArenaEnvironment (scene dressing), WeatherManager (weather states, VFX and rules)
+- `Assets/Scripts/Environment` — ArenaEnvironment (scene dressing), WeatherManager (weather states, VFX and rules), LightningStrike (storm warning marker and instant-kill strike)
 - `Assets/Editor/BuildScript.cs` — command line and menu build
-- `Assets/Prefabs` — Player, Enemy, Bullet, DestructibleBox
+- `Assets/Prefabs` — Player, Enemy, Bullet, obstacle crate
 - `Assets/Models` — character and prop FBX models
 - `Assets/Materials`, `Assets/Settings` — emissive materials and post-processing volume
 - `Packages`, `ProjectSettings` — Unity package manifest and project settings
 
 ## Build
 
-A prebuilt Windows 64-bit standalone build is attached to the latest [Release](https://github.com/xchen1553-cell/TPShooter_Unity_Project/releases/tag/v1.0).
+An earlier Windows 64-bit standalone build is attached to Release [v1.0](https://github.com/xchen1553-cell/TPShooter_Unity_Project/releases/tag/v1.0); the storm version build is still pending final packaging.
 Download `TPShooter_Build.zip`, extract it, and run `TPShooter.exe`.
 
 The source archive `TPShooter_SourceCode.zip` contains `Assets`, `Packages` and `ProjectSettings`; open the folder with Unity 6 (6000.6.3f1) to rebuild.

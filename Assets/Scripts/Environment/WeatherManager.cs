@@ -3,13 +3,13 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-/// <summary>天气类型（B1：3–4 种状态，先落地冬季，雨天/雾天后续按同一结构扩展）</summary>
+/// <summary>天气类型（B1：3–4 种状态）</summary>
 public enum WeatherType
 {
     Clear = 0,   // 晴天（原场景基础状态）
     Winter = 1,  // 冬季：下雪 + 雪地 + 冷光 + 移动变慢
     Rain = 2,    // 雨天：冷灰光 + 雨幕 + 地面湿滑（抓地力下降，停不住）
-    Fog = 3,     // 雾天：浓雾低能见度 + 地面薄雾 + 敌人视野被压缩
+    Storm = 3,   // 雷暴：压暗的天 + 暴雨 + 定时落雷（预警 5 秒，命中即死）
 }
 
 /// <summary>一套天气参数</summary>
@@ -29,21 +29,19 @@ public struct WeatherProfile
     public bool snowGround;              // 是否换成雪地纹理
     public float snowRate;               // 雪粒子每秒发射量，0 = 不下雪
     public float rainRate;               // 雨粒子每秒发射量，0 = 不下雨
-    public float mistRate;               // 地面薄雾每秒发射量，0 = 没雾团
     public float playerSpeedMultiplier;  // 玩法规则（B3）：玩家移动速度倍率
     public float playerGrip;             // 玩法规则（B3）：抓地力（越大越不滑）
-    public float enemyVisionMultiplier;  // 玩法规则（B3）：敌人视野倍率（雾天压缩）
 }
 
 /// <summary>
 /// 天气系统（导师 B 线：B1 天气切换 / B2 光照 + VFX / B3 天气影响玩法）
 ///
 /// 设计：一个常驻管理器 + 一组数据化的 WeatherProfile。切换天气只是换 profile，
-/// 由 Update 在 1.5 秒内平滑过渡（光照、雾、地面色、雪量、玩家速度一起过渡），
+/// 由 Update 在 1.5 秒内平滑过渡（光照、雾、地面色、雪量/雨量、玩家速度一起过渡），
 /// 新增天气只需在 GetProfile 里加一个分支，主循环不动。
 ///
-/// 冬季的玩法规则：玩家移动速度 ×0.65（冰雪拖慢脚步）。
-/// 按键：1 = 晴天，2 = 冬季。
+/// 玩法规则（B3）：冬季移速 ×0.65、雨天抓地力 0.30、雷暴定时落雷（命中即死）。
+/// 按键：1 = 晴，2 = 冬，3 = 雨，4 = 雷暴。
 /// </summary>
 public class WeatherManager : MonoBehaviour
 {
@@ -66,11 +64,12 @@ public class WeatherManager : MonoBehaviour
 
     static readonly WeatherType[] autoCycleOrder =
     {
-        WeatherType.Winter, WeatherType.Rain, WeatherType.Fog
+        WeatherType.Winter, WeatherType.Rain, WeatherType.Storm
     };
 
     float nextCycleTime;
     int lastShownSeconds = -1;
+    int lastLightningSeconds = -1;
 
     [Header("雪粒子")]
     public float snowMaxParticles = 1500;
@@ -92,13 +91,11 @@ public class WeatherManager : MonoBehaviour
     float appliedGroundSmoothness;
     float appliedSnowRate;
     float appliedRainRate;
-    float appliedMistRate;
     float appliedSpeedMultiplier;
     float appliedPlayerGrip;
-    float appliedEnemyVision;
 
-    /// <summary>敌人视野倍率（雾天 < 1），Enemy.DecideState 读取它来压缩侦测距离</summary>
-    public float EnemyVisionMultiplier { get; private set; } = 1f;
+    /// <summary>敌人视野倍率。雾天已改为雷暴，这里恒为 1；Enemy.DecideState 仍然读它，保留接口位。</summary>
+    public float EnemyVisionMultiplier => 1f;
 
     // ---- 场景引用（每次加载重新捕获）----
     Light sunLight;
@@ -107,7 +104,7 @@ public class WeatherManager : MonoBehaviour
     Player player;
     ParticleSystem snow;
     ParticleSystem rain;
-    ParticleSystem mist;
+    LightningStrike lightning;
 
     int sceneApplyFrame = -1;
     bool sceneDirty;
@@ -156,8 +153,15 @@ public class WeatherManager : MonoBehaviour
         nextCycleTime = Time.time + autoCycleInterval;
         BuildSnowSystem();
         BuildRainSystem();
-        BuildMistSystem();
+        BuildLightning();
         BuildHud();
+    }
+
+    /// <summary>创建落雷控制器（只在雷暴天气激活）</summary>
+    void BuildLightning()
+    {
+        lightning = gameObject.AddComponent<LightningStrike>();
+        lightning.SetRunning(currentWeather == WeatherType.Storm);
     }
 
     void MarkSceneDirty()
@@ -166,6 +170,8 @@ public class WeatherManager : MonoBehaviour
         sceneApplyFrame = Time.frameCount + 1;   // 等一帧，让 ArenaEnvironment 先把基础场景搭好
         nextCycleTime = Time.time + autoCycleInterval;   // 每进一个新场景重新计满一轮
         lastShownSeconds = -1;
+        lastLightningSeconds = -1;
+        if (lightning != null) lightning.CancelCurrentStrike();   // 旧场景的预警作废
     }
 
     // ============================================================ 每帧
@@ -190,7 +196,7 @@ public class WeatherManager : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Alpha1)) SetWeather(WeatherType.Clear);
         if (Input.GetKeyDown(KeyCode.Alpha2)) SetWeather(WeatherType.Winter);
         if (Input.GetKeyDown(KeyCode.Alpha3)) SetWeather(WeatherType.Rain);
-        if (Input.GetKeyDown(KeyCode.Alpha4)) SetWeather(WeatherType.Fog);
+        if (Input.GetKeyDown(KeyCode.Alpha4)) SetWeather(WeatherType.Storm);
     }
 
     /// <summary>自动轮换：按 autoCycleOrder 顺序循环，间隔 autoCycleInterval 秒</summary>
@@ -211,8 +217,14 @@ public class WeatherManager : MonoBehaviour
     void UpdateCountdownLabel()
     {
         int seconds = autoCycle ? Mathf.Max(0, Mathf.CeilToInt(nextCycleTime - Time.time)) : -1;
-        if (seconds == lastShownSeconds) return;
+        int lightningSeconds = (lightning != null && lightning.WarningActive)
+            ? Mathf.Max(0, Mathf.CeilToInt(lightning.WarningSeconds))
+            : -1;
+
+        if (seconds == lastShownSeconds && lightningSeconds == lastLightningSeconds) return;
+
         lastShownSeconds = seconds;
+        lastLightningSeconds = lightningSeconds;
         UpdateHudLabel();
     }
 
@@ -221,6 +233,7 @@ public class WeatherManager : MonoBehaviour
     {
         nextCycleTime = Time.time + autoCycleInterval;
         lastShownSeconds = -1;
+        lastLightningSeconds = -1;
 
         if (type == currentWeather)
         {
@@ -231,6 +244,9 @@ public class WeatherManager : MonoBehaviour
         currentWeather = type;
         target = GetProfile(type);
         UpdateHudLabel();
+
+        // 雷暴落雷只在这个天气里生效，切走时把没劈下来的预警清掉
+        if (lightning != null) lightning.SetRunning(type == WeatherType.Storm);
 
         // 地面纹理切换是"跳变"的，直接换；颜色仍由过渡动画处理
         SwapGroundTexture(target.snowGround);
@@ -253,11 +269,8 @@ public class WeatherManager : MonoBehaviour
         appliedGroundSmoothness = Mathf.Lerp(appliedGroundSmoothness, target.groundSmoothness, speed);
         appliedSnowRate = Mathf.Lerp(appliedSnowRate, target.snowRate, speed);
         appliedRainRate = Mathf.Lerp(appliedRainRate, target.rainRate, speed);
-        appliedMistRate = Mathf.Lerp(appliedMistRate, target.mistRate, speed);
         appliedSpeedMultiplier = Mathf.Lerp(appliedSpeedMultiplier, target.playerSpeedMultiplier, speed);
         appliedPlayerGrip = Mathf.Lerp(appliedPlayerGrip, target.playerGrip, speed);
-        appliedEnemyVision = Mathf.Lerp(appliedEnemyVision, target.enemyVisionMultiplier, speed);
-        EnemyVisionMultiplier = appliedEnemyVision;
 
         PushToScene(dt);
     }
@@ -276,11 +289,8 @@ public class WeatherManager : MonoBehaviour
         appliedGroundSmoothness = p.groundSmoothness;
         appliedSnowRate = p.snowRate;
         appliedRainRate = p.rainRate;
-        appliedMistRate = p.mistRate;
         appliedSpeedMultiplier = p.playerSpeedMultiplier;
         appliedPlayerGrip = p.playerGrip;
-        appliedEnemyVision = p.enemyVisionMultiplier;
-        EnemyVisionMultiplier = appliedEnemyVision;
 
         SwapGroundTexture(p.snowGround);
         PushToScene(0f);
@@ -324,12 +334,6 @@ public class WeatherManager : MonoBehaviour
         {
             ParticleSystem.EmissionModule emission = rain.emission;
             emission.rateOverTime = appliedRainRate;
-        }
-
-        if (mist != null)
-        {
-            ParticleSystem.EmissionModule emission = mist.emission;
-            emission.rateOverTime = appliedMistRate;
         }
 
         if (player == null) player = Object.FindAnyObjectByType<Player>();
@@ -455,13 +459,6 @@ public class WeatherManager : MonoBehaviour
             Vector3 rainPos = camPos + forward * 8f + Vector3.up * 14f;
             rain.transform.position = Vector3.Lerp(rain.transform.position, rainPos, Mathf.Clamp01(dt * 6f));
         }
-
-        // 雾团：贴在玩家周围的地面高度慢速飘动
-        if (mist != null)
-        {
-            Vector3 mistPos = camPos + forward * 6f + Vector3.up * 2.2f;
-            mist.transform.position = Vector3.Lerp(mist.transform.position, mistPos, Mathf.Clamp01(dt * 3f));
-        }
     }
 
     /// <summary>雨：细长雨丝，用 Stretch 渲染模式按速度拉长</summary>
@@ -508,47 +505,6 @@ public class WeatherManager : MonoBehaviour
         rain.Play();
     }
 
-    /// <summary>地面薄雾：大尺寸柔边贴片慢速飘动，让雾看起来有体积</summary>
-    void BuildMistSystem()
-    {
-        GameObject go = new GameObject("MistVFX");
-        go.transform.SetParent(transform, false);
-
-        mist = go.AddComponent<ParticleSystem>();
-        ParticleSystem.MainModule main = mist.main;
-        main.loop = true;
-        main.playOnAwake = false;
-        main.simulationSpace = ParticleSystemSimulationSpace.World;
-        main.startLifetime = new ParticleSystem.MinMaxCurve(8f, 14f);
-        main.startSpeed = new ParticleSystem.MinMaxCurve(0.05f, 0.15f);
-        main.startSize = new ParticleSystem.MinMaxCurve(3.5f, 6.5f);
-        main.startColor = new Color(0.85f, 0.87f, 0.90f, 0.10f);   // 很淡，只加"厚度"
-        main.maxParticles = 70;
-        main.gravityModifier = 0f;
-
-        ParticleSystem.EmissionModule emission = mist.emission;
-        emission.rateOverTime = 0f;
-
-        ParticleSystem.ShapeModule shape = mist.shape;
-        shape.enabled = true;
-        shape.shapeType = ParticleSystemShapeType.Box;
-        shape.scale = new Vector3(22f, 3f, 22f);
-
-        ParticleSystem.VelocityOverLifetimeModule velocity = mist.velocityOverLifetime;
-        velocity.enabled = true;
-        velocity.space = ParticleSystemSimulationSpace.World;
-        velocity.x = new ParticleSystem.MinMaxCurve(-0.18f, 0.18f);
-        velocity.y = new ParticleSystem.MinMaxCurve(0f, 0.05f);
-        velocity.z = new ParticleSystem.MinMaxCurve(-0.18f, 0.18f);
-
-        ParticleSystemRenderer psr = go.GetComponent<ParticleSystemRenderer>();
-        psr.renderMode = ParticleSystemRenderMode.Billboard;
-        Material mat = GetSnowParticleMaterial();   // 复用同一张柔边圆点
-        if (mat != null) psr.material = mat;
-
-        mist.Play();
-    }
-
     // ============================================================ HUD
     void BuildHud()
     {
@@ -587,6 +543,7 @@ public class WeatherManager : MonoBehaviour
 
         weatherLabel = text;
         lastShownSeconds = -1;
+        lastLightningSeconds = -1;
         UpdateHudLabel();
     }
 
@@ -599,7 +556,12 @@ public class WeatherManager : MonoBehaviour
         string suffix = (autoCycle && lastShownSeconds >= 0)
             ? "   ·   NEXT " + lastShownSeconds + "s"
             : "";
-        weatherLabel.text = "WEATHER: " + target.label + suffix;
+
+        string bolt = (lastLightningSeconds >= 0)
+            ? "   ·   LIGHTNING " + lastLightningSeconds + "s"
+            : "";
+
+        weatherLabel.text = "WEATHER: " + target.label + suffix + bolt;
     }
 
     // ============================================================ 天气数据表
@@ -619,10 +581,8 @@ public class WeatherManager : MonoBehaviour
         p.snowGround = false;
         p.snowRate = 0f;
         p.rainRate = 0f;
-        p.mistRate = 0f;
         p.playerSpeedMultiplier = 1f;
         p.playerGrip = 1f;
-        p.enemyVisionMultiplier = 1f;
 
         if (type == WeatherType.Winter)
         {
@@ -660,23 +620,22 @@ public class WeatherManager : MonoBehaviour
             p.playerGrip = 0.30f;                            // B3 规则 2：湿滑，停不住/转向打滑
         }
 
-        if (type == WeatherType.Fog)
+        if (type == WeatherType.Storm)
         {
-            p.label = "FOG";
-            p.sunColor = new Color(0.88f, 0.89f, 0.92f);     // 灰白漫射光
-            p.sunIntensity = 0.70f;
-            p.ambientColor = new Color(0.56f, 0.58f, 0.62f);
-            p.ambientIntensity = 0.90f;
-            p.fogColor = new Color(0.74f, 0.76f, 0.80f);
-            p.fogStart = 4f;
-            p.fogEnd = 22f;                                  // 能见度压到很近
-            p.groundColor = new Color(0.50f, 0.52f, 0.52f);
-            p.groundSmoothness = 0.16f;
+            p.label = "STORM";
+            p.sunColor = new Color(0.42f, 0.46f, 0.56f);      // 乌云压顶，光被吃掉的冷蓝灰
+            p.sunIntensity = 0.32f;
+            p.ambientColor = new Color(0.24f, 0.28f, 0.36f);
+            p.ambientIntensity = 0.75f;
+            p.fogColor = new Color(0.26f, 0.30f, 0.38f);      // 雨幕压得很暗
+            p.fogStart = 8f;
+            p.fogEnd = 55f;
+            p.groundColor = new Color(0.26f, 0.27f, 0.30f);   // 地面被浇透发黑
+            p.groundSmoothness = 0.62f;                       // 积水反光
             p.snowGround = false;
-            p.mistRate = 8f;                                 // 地面薄雾（体积感）
+            p.rainRate = 1400f;                               // 比雨天更密的暴雨
             p.playerSpeedMultiplier = 1f;
-            p.playerGrip = 1f;
-            p.enemyVisionMultiplier = 0.45f;                 // B3 规则 3：敌人视野被压缩，可潜行贴近
+            p.playerGrip = 0.55f;                             // 半湿滑，但真正的威胁是落雷
         }
 
         return p;

@@ -236,7 +236,7 @@ public class Enemy : Character
         float distToPlayer = hasPlayer ? Vector3.Distance(transform.position, player.transform.position) : Mathf.Infinity;
         float distToSpawn = Vector3.Distance(transform.position, spawnPoint);
 
-        // 天气系统（B3）：雾天会压缩敌人的视野，玩家可以在雾里贴近而不被立刻发现
+        // 天气系统（B3）预留的视野倍率接口：雾天已改为雷暴，WeatherManager 现在恒返回 1
         float vision = WeatherManager.Instance != null ? WeatherManager.Instance.EnemyVisionMultiplier : 1f;
         float detectRange = detectionRange * vision;
         float lose = loseRange * vision;
